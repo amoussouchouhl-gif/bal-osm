@@ -62,13 +62,33 @@ document.getElementById('compare').addEventListener('click',async()=>{
   }
   throw Error('Zone '+(index+1)+' : '+errors.join(' / '));
  }
+ async function fetchOsmApiTile(tile){
+  const [s,w,n,e]=tile.split(',').map(Number);
+  const url='https://api.openstreetmap.org/api/0.6/map?bbox='+[w,s,e,n].join(',');
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);
+  let response;
+  try{response=await fetch(url,{signal:controller.signal})}finally{clearTimeout(timeout)}
+  if(!response.ok)throw Error('API OSM HTTP '+response.status);
+  const doc=new DOMParser().parseFromString(await response.text(),'application/xml');
+  if(doc.querySelector('parsererror'))throw Error('XML OSM invalide');
+  const nodes=new Map();
+  doc.querySelectorAll('node').forEach(node=>nodes.set(node.getAttribute('id'),{lat:Number(node.getAttribute('lat')),lon:Number(node.getAttribute('lon'))}));
+  const ways=[];
+  doc.querySelectorAll('way').forEach(way=>{
+   const tags={};way.querySelectorAll('tag').forEach(t=>tags[t.getAttribute('k')]=t.getAttribute('v'));
+   if(!tags.highway)return;
+   const geometry=[...way.querySelectorAll('nd')].map(nd=>nodes.get(nd.getAttribute('ref'))).filter(Boolean);
+   if(geometry.length>1)ways.push({type:'way',id:Number(way.getAttribute('id')),tags,geometry});
+  });
+  return ways;
+ }
  const collected=[],failed=[];
  let cursor=0,done=0;
  async function worker(){
   while(cursor<tiles.length){
    const i=cursor++;
    try{collected.push(...await fetchTile(tiles[i],i))}
-   catch(e){failed.push(e.message)}
+   catch(e){try{status.textContent='Overpass indisponible : recours à l’API OSM pour la zone '+(i+1)+'…';collected.push(...await fetchOsmApiTile(tiles[i]))}catch(other){failed.push('Zone '+(i+1)+' : '+e.message+' ; secours API OSM : '+other.message)}}
    done++;status.textContent='Téléchargement OSM : '+done+'/'+tiles.length+' zones analysées…';
   }
  }
