@@ -4,12 +4,12 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>body{margin:0;font:16px system-ui,sans-serif;color:#17202a}header{padding:14px 20px;background:#183e55;color:white}h1{font-size:1.3rem;margin:0 0 5px}header p{margin:0}main{padding:12px 20px}#map{height:70vh;min-height:360px;border-radius:8px}label{display:inline-block;margin:8px 0}#status{margin-left:12px}footer{padding:10px 20px;font-size:.9rem;color:#555}</style>
 </head><body><header><h1>Comparateur BAL–OpenStreetMap</h1><p>Prototype de visualisation — aucune modification d’OSM</p></header>
-<main><label>Importer les filaires de voies (GeoJSON) : <input id="file" type="file" accept=".geojson,.json,.txt,application/json"></label><span id="status">Choisissez votre fichier GeoJSON.</span><div id="map" aria-label="Carte interactive"></div></main>
-<footer>Fond de carte © contributeurs OpenStreetMap. Les tracés importés s’affichent en rouge ; ce prototype ne réalise pas encore de comparaison automatique.</footer>
+<main><label>Importer les filaires de voies (GeoJSON) : <input id="file" type="file" accept=".geojson,.json,.txt,application/json"></label><button id="compare" disabled>Comparer avec OSM</button> <span id="status">Choisissez votre fichier GeoJSON.</span><p id="results" role="status"></p><div id="map" aria-label="Carte interactive"></div></main>
+<footer>Fond de carte © contributeurs OpenStreetMap. Les tracés importés s’affichent en rouge ; la comparaison est indicative et ne publie aucune modification.</footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
 const map=L.map('map').setView([48.66,-1.375],13);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:19}).addTo(map);
-let layer=null;const status=document.getElementById('status');
+let layer=null,source=null,osmLayer=null;const status=document.getElementById('status');
 document.getElementById('file').addEventListener('change',async e=>{
  const f=e.target.files[0];if(!f)return;
  try{
@@ -17,10 +17,38 @@ document.getElementById('file').addEventListener('change',async e=>{
   if(data.type!=='FeatureCollection'||!Array.isArray(data.features))throw Error('Le fichier doit contenir une FeatureCollection GeoJSON.');
   const ways=data.features.filter(x=>x&&x.geometry&&['LineString','MultiLineString'].includes(x.geometry.type));
   if(!ways.length)throw Error('Aucun filaire LineString ou MultiLineString trouvé.');
-  if(layer)map.removeLayer(layer);
+  if(layer)map.removeLayer(layer);if(osmLayer)map.removeLayer(osmLayer);source={type:'FeatureCollection',features:ways};document.getElementById('compare').disabled=false;document.getElementById('results').textContent='';
   layer=L.geoJSON({type:'FeatureCollection',features:ways},{style:{color:'#dc3545',weight:4,opacity:.85},onEachFeature:(feature,l)=>{const name=feature.properties?.nom||feature.properties?.name||'Voie sans nom';l.bindTooltip(String(name));l.bindPopup(document.createTextNode(String(name)));}}).addTo(map);
   map.fitBounds(layer.getBounds(),{padding:[20,20]});
   status.textContent=ways.length+' voie(s) affichée(s).';
  }catch(err){status.textContent='Erreur : '+err.message;}
+});
+
+const rad=Math.PI/180;
+function distance(p,a,b){const x=lon=>lon*111320*Math.cos(p[1]*rad),y=lat=>lat*111320;const px=x(p[0]),py=y(p[1]),ax=x(a[0]),ay=y(a[1]),bx=x(b[0]),by=y(b[1]);const dx=bx-ax,dy=by-ay;const t=Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(px-ax-t*dx,py-ay-t*dy)}
+function lineDistance(p,line){let d=Infinity;for(let i=1;i<line.length;i++)d=Math.min(d,distance(p,line[i-1],line[i]));return d}
+function coverage(a,b){let near=0,total=0;for(let i=1;i<a.length;i++){for(let j=0;j<=4;j++){const t=j/4,p=[a[i-1][0]*(1-t)+a[i][0]*t,a[i-1][1]*(1-t)+a[i][1]*t];total++;if(lineDistance(p,b)<25)near++}}return total?near/total:0}
+function norm(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()}
+document.getElementById('compare').addEventListener('click',async()=>{
+ if(!source)return;const btn=document.getElementById('compare');btn.disabled=true;status.textContent='Interrogation d’Overpass…';
+ try{
+ const b=layer.getBounds().pad(.08);const box=[b.getSouth(),b.getWest(),b.getNorth(),b.getEast()].map(x=>x.toFixed(6)).join(',');
+ const query='[out:json][timeout:60];way["highway"]('+box+');out geom tags;';
+ const res=await fetch('https://overpass.kumi.systems/api/interpreter',{method:'POST',body:new URLSearchParams({data:query})});
+ if(!res.ok)throw Error('Overpass indisponible (HTTP '+res.status+')');
+ const json=await res.json();const osm=(json.elements||[]).filter(w=>w.type==='way'&&w.geometry?.length>1).map(w=>({id:w.id,name:w.tags?.name||'',coords:w.geometry.map(p=>[p.lon,p.lat])}));
+ const tally={ok:0,diff:0,absent:0,ambiguous:0};
+ layer.eachLayer(l=>{const f=l.feature,coords=f.geometry.coordinates;if(f.geometry.type!=='LineString'){tally.ambiguous++;return}
+ const matches=osm.map(w=>({...w,score:coverage(coords,w.coords)})).filter(w=>w.score>=.5).sort((a,b)=>b.score-a.score);
+ let kind='ambiguous',detail='Rapprochement incertain';
+ if(!matches.length){kind='absent';detail='Aucune voie OSM suffisamment proche (à vérifier)'}
+ else if(matches.length>1&&matches[1].score>matches[0].score-.15){kind='ambiguous';detail='Plusieurs tronçons OSM proches'}
+ else if(norm(matches[0].name)===norm(f.properties?.nom)){kind='ok';detail='Nom identique : '+matches[0].name}
+ else{kind='diff';detail='Nom OSM : '+(matches[0].name||'(sans nom)')}
+ tally[kind]++;const color={ok:'#16803c',diff:'#e58a00',absent:'#c0392b',ambiguous:'#8057b6'}[kind];l.setStyle({color,weight:5});l.bindPopup(document.createTextNode((f.properties?.nom||'Sans nom')+' — '+detail));
+ });
+ document.getElementById('results').textContent='Comparaison indicative : '+tally.ok+' noms concordants (vert), '+tally.diff+' noms différents ou absents (orange), '+tally.absent+' voies non rapprochées (rouge), '+tally.ambiguous+' cas ambigus (violet). '+osm.length+' tronçons OSM examinés. Aucun changement publié.';
+ status.textContent='Analyse terminée — résultats à vérifier manuellement.';
+ }catch(e){status.textContent='Échec de la comparaison : '+e.message}finally{btn.disabled=false}
 });
 </script></body></html>
