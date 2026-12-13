@@ -34,9 +34,23 @@ document.getElementById('compare').addEventListener('click',async()=>{
  try{
  const b=layer.getBounds().pad(.08);const box=[b.getSouth(),b.getWest(),b.getNorth(),b.getEast()].map(x=>x.toFixed(6)).join(',');
  const query='[out:json][timeout:60];way["highway"]('+box+');out geom tags;';
- const res=await fetch('https://overpass.kumi.systems/api/interpreter',{method:'POST',body:new URLSearchParams({data:query})});
- if(!res.ok)throw Error('Overpass indisponible (HTTP '+res.status+')');
- const json=await res.json();const osm=(json.elements||[]).filter(w=>w.type==='way'&&w.geometry?.length>1).map(w=>({id:w.id,name:w.tags?.name||'',coords:w.geometry.map(p=>[p.lon,p.lat])}));
+ let json=null,errors=[];
+ const endpoints=['https://overpass.private.coffee/api/interpreter','https://overpass.nchc.org.tw/api/interpreter','https://overpass-api.de/api/interpreter'];
+ for(const endpoint of endpoints){
+  try{
+   status.textContent='Interrogation d’Overpass : '+new URL(endpoint).hostname+'…';
+   const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),25000);
+   let res;
+   try{res=await fetch(endpoint,{method:'POST',body:new URLSearchParams({data:query}),signal:controller.signal})}finally{clearTimeout(timeout)}
+   if(!res.ok)throw Error('HTTP '+res.status);
+   const body=await res.text();
+   if(!body.trimStart().startsWith('{'))throw Error('réponse non JSON (service indisponible ou saturé)');
+   const parsed=JSON.parse(body);
+   if(!Array.isArray(parsed.elements))throw Error('réponse sans éléments OSM');
+   json=parsed;break;
+  }catch(err){errors.push(new URL(endpoint).hostname+' : '+err.message)}
+ }
+ if(!json)throw Error('Serveurs Overpass indisponibles. Réessaie plus tard. '+errors.join(' ; '));const osm=(json.elements||[]).filter(w=>w.type==='way'&&w.geometry?.length>1).map(w=>({id:w.id,name:w.tags?.name||'',coords:w.geometry.map(p=>[p.lon,p.lat])}));
  const tally={ok:0,diff:0,absent:0,ambiguous:0};
  layer.eachLayer(l=>{const f=l.feature,coords=f.geometry.coordinates;if(f.geometry.type!=='LineString'){tally.ambiguous++;return}
  const matches=osm.map(w=>({...w,score:coverage(coords,w.coords)})).filter(w=>w.score>=.5).sort((a,b)=>b.score-a.score);
