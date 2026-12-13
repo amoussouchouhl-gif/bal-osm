@@ -52,7 +52,7 @@ document.getElementById('compare').addEventListener('click',async()=>{
     if(!response.ok)throw Error('HTTP '+response.status);
     const body=await response.text();
     if(!body.trimStart().startsWith('{')){
-     const msg=body.match(/<remark[^>]*>([\\s\\S]*?)<\\/remark>/i)?.[1]||'Réponse XML ou HTML inattendue';
+     const msg='Réponse non JSON du serveur : '+body.slice(0,120);
      throw Error(msg.replace(/<[^>]*>/g,' ').slice(0,150));
     }
     const parsed=JSON.parse(body);
