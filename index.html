@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>body{margin:0;font:16px system-ui,sans-serif;color:#17202a}header{padding:14px 20px;background:#183e55;color:white}h1{font-size:1.3rem;margin:0 0 5px}header p{margin:0}main{padding:12px 20px}#map{height:70vh;min-height:360px;border-radius:8px}label{display:inline-block;margin:8px 0}#status{margin-left:12px}footer{padding:10px 20px;font-size:.9rem;color:#555}#details{margin-top:16px}#details table{border-collapse:collapse;width:100%;font-size:.9rem}#details th,#details td{border-bottom:1px solid #ddd;padding:8px;text-align:left}#details th{background:#edf3f7;position:sticky;top:0}#details .scroll{overflow:auto;max-height:420px}#export{margin:8px 0;padding:8px 12px}#details a{color:#145c85}</style>
 </head><body><header><h1>Comparateur BAL–OpenStreetMap</h1><p>Prototype de visualisation — aucune modification d’OSM</p></header>
-<main><label>Importer les filaires de voies (GeoJSON) : <input id="file" type="file" accept=".geojson,.json,.txt,application/json"></label><button id="compare" disabled>Comparer avec OSM</button> <span id="status">Choisissez votre fichier GeoJSON.</span><p id="results" role="status"></p><div id="map" aria-label="Carte interactive"></div><section id="details" hidden><h2>Détail des voies</h2><p>Correspondances indicatives, calculées sur plusieurs tronçons d’un même nom : les tracés communaux servent de référence. Les conflits techniques sont isolés automatiquement. Aucune modification n’est publiée dans OSM. Cliquez sur un identifiant pour consulter le tronçon OSM.</p><button id="export">Exporter le tableau CSV</button> <button id="reviewExport">Exporter le plan d’intégration automatique</button><p id="reviewStatus">Plan de préparation sans écriture dans OSM.</p><div class="scroll"><table><thead><tr><th>Nom BAL</th><th>Statut</th><th>Nom OSM</th><th>Identifiant OSM (exemple)</th><th>Tronçons</th><th>Couverture</th><th>Action préparée</th></tr></thead><tbody id="rows"></tbody></table></div></section></main>
+<main><label>Importer les filaires de voies (GeoJSON) : <input id="file" type="file" accept=".geojson,.json,.txt,application/json"></label><button id="compare" disabled>Comparer avec OSM</button> <span id="status">Choisissez votre fichier GeoJSON.</span><p id="results" role="status"></p><div id="map" aria-label="Carte interactive"></div><section id="details" hidden><h2>Détail des voies</h2><p>Correspondances indicatives, calculées sur plusieurs tronçons d’un même nom : les tracés communaux servent de référence. Les conflits techniques sont isolés automatiquement. Aucune modification n’est publiée dans OSM. Cliquez sur un identifiant pour consulter le tronçon OSM.</p><button id="export">Exporter le tableau CSV</button> <button id="reviewExport">Exporter le plan d’intégration automatique</button> <button id="osmExport">Préparer les corrections de noms OSM (JSON)</button><p id="reviewStatus">Plan de préparation sans écriture dans OSM.</p><div class="scroll"><table><thead><tr><th>Nom BAL</th><th>Statut</th><th>Nom OSM</th><th>Identifiant OSM (exemple)</th><th>Tronçons</th><th>Couverture</th><th>Action préparée</th></tr></thead><tbody id="rows"></tbody></table></div></section></main>
 <footer>Fond de carte © contributeurs OpenStreetMap. Les tracés importés s’affichent en rouge ; la comparaison est indicative et ne publie aucune modification.</footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
 const map=L.map('map').setView([48.66,-1.375],13);
@@ -95,7 +95,7 @@ document.getElementById('compare').addEventListener('click',async()=>{
  await Promise.all([worker(),worker()]);
  if(failed.length)throw Error(failed.length+' zone(s) non récupérée(s) sur '+tiles.length+'. Résultat incomplet : aucune classification affichée. '+failed[0]);
  const unique=new Map(collected.filter(w=>w.type==='way'&&w.geometry?.length>1).map(w=>[w.id,w]));
- const osm=[...unique.values()].map(w=>({id:w.id,name:w.tags?.name||'',coords:w.geometry.map(p=>[p.lon,p.lat])}));
+ const osm=[...unique.values()].map(w=>({id:w.id,name:w.tags?.name||'',tags:w.tags||{},version:w.version||null,coords:w.geometry.map(p=>[p.lon,p.lat])}));
  const tally={ok:0,diff:0,absent:0,ambiguous:0};const records=[];
  const grouped=new Map();
  for(const w of osm){
@@ -157,6 +157,43 @@ document.getElementById('compare').addEventListener('click',async()=>{
  document.getElementById('reviewStatus').textContent='Plan automatique : '+counts.conserver+' à conserver, '+counts.nom+' candidats à correction de nom, '+counts.absence+' tracés à étudier pour création, '+counts.conflit+' conflits techniques. Aucune écriture OSM.';
  document.getElementById('export').onclick=()=>downloadCsv('comparaison-bal-osm.csv',headers,records.map(x=>fields.map(k=>x[k])));
  document.getElementById('reviewExport').onclick=()=>downloadCsv('plan-integration-bal-osm.csv',[...headers,'Action préparée'],records.map(x=>[...fields.map(k=>x[k]),x.action]));
+ document.getElementById('osmExport').onclick=async()=>{
+  const btn=document.getElementById('osmExport');btn.disabled=true;
+  const previous=document.getElementById('reviewStatus').textContent;
+  try{
+   const proposed=records.filter(x=>x.action.startsWith('Candidat :')&&x.id&&x.bal.trim());
+   const byId=new Map();
+   for(const p of proposed){if(!byId.has(p.id))byId.set(p.id,[]);byId.get(p.id).push(p)}
+   const conflicts=[],changes=[];
+   let done=0;
+   for(const [id,items] of byId){
+    if(items.length!==1){conflicts.push({id,reason:'Plusieurs voies BAL associées au même objet OSM',names:items.map(x=>x.bal)});continue}
+    const item=items[0];
+    document.getElementById('reviewStatus').textContent='Lecture des versions OSM : '+(++done)+' / '+byId.size;
+    try{
+     const response=await fetch('https://api.openstreetmap.org/api/0.6/way/'+encodeURIComponent(id),{headers:{Accept:'application/xml'}});
+     if(!response.ok)throw Error('HTTP '+response.status);
+     const xml=new DOMParser().parseFromString(await response.text(),'application/xml');
+     if(xml.querySelector('parsererror'))throw Error('Réponse XML invalide');
+     const way=xml.querySelector('way');
+     if(!way||way.getAttribute('id')!==String(id))throw Error('Objet OSM introuvable');
+     const version=Number(way.getAttribute('version'));
+     if(!Number.isSafeInteger(version)||version<1)throw Error('Version OSM absente');
+     const tags={};way.querySelectorAll('tag').forEach(t=>{tags[t.getAttribute('k')]=t.getAttribute('v')});
+     if(!tags.highway)throw Error('L’objet n’est plus une voie highway');
+     if(norm(tags.name||'')===norm(item.bal))continue;
+     if(norm(tags.name||'')!==norm(item.osm))throw Error('Nom OSM modifié depuis la comparaison');
+     const nodes=[...way.querySelectorAll('nd')].map(nd=>nd.getAttribute('ref'));
+     if(nodes.length<2)throw Error('Géométrie OSM incomplète');
+     changes.push({type:'way',id:Number(id),version,previous_name:tags.name||null,proposed_name:item.bal,existing_tags:tags,proposed_tags:{...tags,name:item.bal},node_refs:nodes,coverage:item.score,operation:'modify_name_only'});
+    }catch(err){conflicts.push({id,reason:err.message,bal:item.bal})}
+   }
+   const manifest={format:'BAL-OSM-name-proposals-v1',generated_at:new Date().toISOString(),publication:false,warning:'Propositions non validées, non importables directement. Vérifier les conflits, la licence, la procédure communautaire OSM et la version des objets avant toute édition.',changes,conflicts,other_cases:records.filter(x=>!x.action.startsWith('Candidat :')).map(x=>({bal:x.bal,action:x.action,osm_id:x.id||null}))};
+   const blob=new Blob([JSON.stringify(manifest,null,2)],{type:'application/json;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='propositions-noms-bal-osm.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+   document.getElementById('reviewStatus').textContent=changes.length+' correction(s) de nom préparée(s) avec version OSM ; '+conflicts.length+' conflit(s) écarté(s). Aucune publication.';
+  }catch(err){document.getElementById('reviewStatus').textContent='Erreur de préparation : '+err.message}
+  finally{btn.disabled=false}
+ };
  status.textContent='Plan d’intégration préparé automatiquement — aucune modification OSM.';
  }catch(e){status.textContent='Échec de la comparaison : '+e.message}finally{btn.disabled=false}
 });
