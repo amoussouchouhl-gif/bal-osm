@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>body{margin:0;font:16px system-ui,sans-serif;color:#17202a}header{padding:14px 20px;background:#183e55;color:white}h1{font-size:1.3rem;margin:0 0 5px}header p{margin:0}main{padding:12px 20px}#map{height:70vh;min-height:360px;border-radius:8px}label{display:inline-block;margin:8px 0}#status{margin-left:12px}footer{padding:10px 20px;font-size:.9rem;color:#555}#details{margin-top:16px}#details table{border-collapse:collapse;width:100%;font-size:.9rem}#details th,#details td{border-bottom:1px solid #ddd;padding:8px;text-align:left}#details th{background:#edf3f7;position:sticky;top:0}#details .scroll{overflow:auto;max-height:420px}#export{margin:8px 0;padding:8px 12px}#details a{color:#145c85}</style>
 </head><body><header><h1>Comparateur BAL–OpenStreetMap</h1><p>Prototype de visualisation — aucune modification d’OSM</p></header>
-<main><label>Importer les filaires de voies (GeoJSON) : <input id="file" type="file" accept=".geojson,.json,.txt,application/json"></label><button id="compare" disabled>Comparer avec OSM</button> <span id="status">Choisissez votre fichier GeoJSON.</span><p id="results" role="status"></p><div id="map" aria-label="Carte interactive"></div><section id="details" hidden><h2>Détail des voies</h2><p>Correspondances indicatives, calculées sur plusieurs tronçons d’un même nom : les tracés communaux servent de référence. Les conflits techniques sont isolés automatiquement. Aucune modification n’est publiée dans OSM. Cliquez sur un identifiant pour consulter le tronçon OSM.</p><button id="export">Exporter le tableau CSV</button> <button id="reviewExport">Exporter le plan d’intégration automatique</button> <button id="osmExport">Préparer les corrections de noms OSM (JSON)</button><p id="reviewStatus">Plan de préparation sans écriture dans OSM.</p><div class="scroll"><table><thead><tr><th>Nom BAL</th><th>Statut</th><th>Nom OSM</th><th>Identifiant OSM (exemple)</th><th>Tronçons</th><th>Couverture</th><th>Action préparée</th></tr></thead><tbody id="rows"></tbody></table></div></section></main>
+<main><label>Importer les filaires de voies (GeoJSON) : <input id="file" type="file" accept=".geojson,.json,.txt,application/json"></label><button id="compare" disabled>Comparer avec OSM</button> <span id="status">Choisissez votre fichier GeoJSON.</span><p id="results" role="status"></p><div id="map" aria-label="Carte interactive"></div><section id="details" hidden><h2>Détail des voies</h2><p>Correspondances indicatives, calculées sur plusieurs tronçons d’un même nom : les tracés communaux servent de référence. Les conflits techniques sont isolés automatiquement. Aucune modification n’est publiée dans OSM. Le fichier .osm est destiné à une ouverture et un contrôle dans JOSM, pas à une publication automatique. Cliquez sur un identifiant pour consulter le tronçon OSM.</p><button id="export">Exporter le tableau CSV</button> <button id="reviewExport">Exporter le plan d’intégration automatique</button> <button id="osmExport">Préparer les corrections de noms OSM (JSON)</button> <button id="osmXmlExport">Télécharger les corrections (.osm pour JOSM)</button><p id="reviewStatus">Plan de préparation sans écriture dans OSM.</p><div class="scroll"><table><thead><tr><th>Nom BAL</th><th>Statut</th><th>Nom OSM</th><th>Identifiant OSM (exemple)</th><th>Tronçons</th><th>Couverture</th><th>Action préparée</th></tr></thead><tbody id="rows"></tbody></table></div></section></main>
 <footer>Fond de carte © contributeurs OpenStreetMap. Les tracés importés s’affichent en rouge ; la comparaison est indicative et ne publie aucune modification.</footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
 const map=L.map('map').setView([48.66,-1.375],13);
@@ -157,8 +157,8 @@ document.getElementById('compare').addEventListener('click',async()=>{
  document.getElementById('reviewStatus').textContent='Plan automatique : '+counts.conserver+' à conserver, '+counts.nom+' candidats à correction de nom, '+counts.absence+' tracés à étudier pour création, '+counts.conflit+' conflits techniques. Aucune écriture OSM.';
  document.getElementById('export').onclick=()=>downloadCsv('comparaison-bal-osm.csv',headers,records.map(x=>fields.map(k=>x[k])));
  document.getElementById('reviewExport').onclick=()=>downloadCsv('plan-integration-bal-osm.csv',[...headers,'Action préparée'],records.map(x=>[...fields.map(k=>x[k]),x.action]));
- document.getElementById('osmExport').onclick=async()=>{
-  const btn=document.getElementById('osmExport');btn.disabled=true;
+ async function prepareOsm(output){
+  const btn=document.getElementById(output==='osm'?'osmXmlExport':'osmExport');btn.disabled=true;
   const previous=document.getElementById('reviewStatus').textContent;
   try{
    const proposed=records.filter(x=>x.action.startsWith('Candidat :')&&x.id&&x.bal.trim());
@@ -185,15 +185,41 @@ document.getElementById('compare').addEventListener('click',async()=>{
      if(norm(tags.name||'')!==norm(item.osm))throw Error('Nom OSM modifié depuis la comparaison');
      const nodes=[...way.querySelectorAll('nd')].map(nd=>nd.getAttribute('ref'));
      if(nodes.length<2)throw Error('Géométrie OSM incomplète');
-     changes.push({type:'way',id:Number(id),version,previous_name:tags.name||null,proposed_name:item.bal,existing_tags:tags,proposed_tags:{...tags,name:item.bal},node_refs:nodes,coverage:item.score,operation:'modify_name_only'});
+     changes.push({type:'way',id:Number(id),version,previous_name:tags.name||null,proposed_name:item.bal,existing_tags:tags,proposed_tags:{...tags,name:item.bal},node_refs:nodes,coverage:item.score,operation:'modify_name_only',source_xml:xml});
     }catch(err){conflicts.push({id,reason:err.message,bal:item.bal})}
    }
-   const manifest={format:'BAL-OSM-name-proposals-v1',generated_at:new Date().toISOString(),publication:false,warning:'Propositions non validées, non importables directement. Vérifier les conflits, la licence, la procédure communautaire OSM et la version des objets avant toute édition.',changes,conflicts,other_cases:records.filter(x=>!x.action.startsWith('Candidat :')).map(x=>({bal:x.bal,action:x.action,osm_id:x.id||null}))};
-   const blob=new Blob([JSON.stringify(manifest,null,2)],{type:'application/json;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='propositions-noms-bal-osm.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+   function save(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
+   if(output==='osm'){
+    if(!changes.length)throw Error('Aucune correction de nom suffisamment fiable à exporter.');
+    const doc=document.implementation.createDocument(null,'osm',null),root=doc.documentElement;
+    root.setAttribute('version','0.6');root.setAttribute('generator','BAL-OSM');
+    const includedNodes=new Set();
+    for(const change of changes){
+     const original=change.source_xml;
+     for(const node of original.querySelectorAll('node')){
+      const id=node.getAttribute('id');
+      if(!includedNodes.has(id)){includedNodes.add(id);root.appendChild(doc.importNode(node,true))}
+     }
+     const way=original.querySelector('way[id="'+change.id+'"]');
+     if(!way)throw Error('Voie absente dans la réponse complète OSM : '+change.id);
+     const copy=doc.importNode(way,true);copy.setAttribute('action','modify');
+     let nameTag=[...copy.querySelectorAll('tag')].find(t=>t.getAttribute('k')==='name');
+     if(!nameTag){nameTag=doc.createElement('tag');nameTag.setAttribute('k','name');copy.appendChild(nameTag)}
+     nameTag.setAttribute('v',change.proposed_name);
+     root.appendChild(copy);
+    }
+    save(new Blob(['<?xml version="1.0" encoding="UTF-8"?>\\n'+new XMLSerializer().serializeToString(root)],{type:'application/xml;charset=utf-8'}),'corrections-noms-bal-osm.osm');
+   }else{
+    const safeChanges=changes.map(({source_xml,...item})=>item);
+    const manifest={format:'BAL-OSM-name-proposals-v1',generated_at:new Date().toISOString(),publication:false,warning:'Propositions non validées. Vérifier les conflits, la licence, la procédure communautaire OSM et la version des objets avant toute édition.',changes:safeChanges,conflicts,other_cases:records.filter(x=>!x.action.startsWith('Candidat :')).map(x=>({bal:x.bal,action:x.action,osm_id:x.id||null}))};
+    save(new Blob([JSON.stringify(manifest,null,2)],{type:'application/json;charset=utf-8'}),'propositions-noms-bal-osm.json');
+   }
    document.getElementById('reviewStatus').textContent=changes.length+' correction(s) de nom préparée(s) avec version OSM ; '+conflicts.length+' conflit(s) écarté(s). Aucune publication.';
   }catch(err){document.getElementById('reviewStatus').textContent='Erreur de préparation : '+err.message}
   finally{btn.disabled=false}
- };
+ }
+ document.getElementById('osmExport').onclick=()=>prepareOsm('json');
+ document.getElementById('osmXmlExport').onclick=()=>prepareOsm('osm');
  status.textContent='Plan d’intégration préparé automatiquement — aucune modification OSM.';
  }catch(e){status.textContent='Échec de la comparaison : '+e.message}finally{btn.disabled=false}
 });
