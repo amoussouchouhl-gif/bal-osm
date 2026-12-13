@@ -2,9 +2,9 @@
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BAL–OSM · Visualisation des voies</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<style>body{margin:0;font:16px system-ui,sans-serif;color:#17202a}header{padding:14px 20px;background:#183e55;color:white}h1{font-size:1.3rem;margin:0 0 5px}header p{margin:0}main{padding:12px 20px}#map{height:70vh;min-height:360px;border-radius:8px}label{display:inline-block;margin:8px 0}#status{margin-left:12px}footer{padding:10px 20px;font-size:.9rem;color:#555}</style>
+<style>body{margin:0;font:16px system-ui,sans-serif;color:#17202a}header{padding:14px 20px;background:#183e55;color:white}h1{font-size:1.3rem;margin:0 0 5px}header p{margin:0}main{padding:12px 20px}#map{height:70vh;min-height:360px;border-radius:8px}label{display:inline-block;margin:8px 0}#status{margin-left:12px}footer{padding:10px 20px;font-size:.9rem;color:#555}#details{margin-top:16px}#details table{border-collapse:collapse;width:100%;font-size:.9rem}#details th,#details td{border-bottom:1px solid #ddd;padding:8px;text-align:left}#details th{background:#edf3f7;position:sticky;top:0}#details .scroll{overflow:auto;max-height:420px}#export{margin:8px 0;padding:8px 12px}#details a{color:#145c85}</style>
 </head><body><header><h1>Comparateur BAL–OpenStreetMap</h1><p>Prototype de visualisation — aucune modification d’OSM</p></header>
-<main><label>Importer les filaires de voies (GeoJSON) : <input id="file" type="file" accept=".geojson,.json,.txt,application/json"></label><button id="compare" disabled>Comparer avec OSM</button> <span id="status">Choisissez votre fichier GeoJSON.</span><p id="results" role="status"></p><div id="map" aria-label="Carte interactive"></div></main>
+<main><label>Importer les filaires de voies (GeoJSON) : <input id="file" type="file" accept=".geojson,.json,.txt,application/json"></label><button id="compare" disabled>Comparer avec OSM</button> <span id="status">Choisissez votre fichier GeoJSON.</span><p id="results" role="status"></p><div id="map" aria-label="Carte interactive"></div><section id="details" hidden><h2>Détail des voies</h2><p>Correspondances indicatives : vérification manuelle indispensable. Cliquez sur un identifiant pour consulter le tronçon OSM.</p><button id="export">Exporter le tableau CSV</button><div class="scroll"><table><thead><tr><th>Nom BAL</th><th>Statut</th><th>Nom OSM</th><th>Identifiant OSM</th><th>Proximité</th></tr></thead><tbody id="rows"></tbody></table></div></section></main>
 <footer>Fond de carte © contributeurs OpenStreetMap. Les tracés importés s’affichent en rouge ; la comparaison est indicative et ne publie aucune modification.</footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
 const map=L.map('map').setView([48.66,-1.375],13);
@@ -17,7 +17,7 @@ document.getElementById('file').addEventListener('change',async e=>{
   if(data.type!=='FeatureCollection'||!Array.isArray(data.features))throw Error('Le fichier doit contenir une FeatureCollection GeoJSON.');
   const ways=data.features.filter(x=>x&&x.geometry&&['LineString','MultiLineString'].includes(x.geometry.type));
   if(!ways.length)throw Error('Aucun filaire LineString ou MultiLineString trouvé.');
-  if(layer)map.removeLayer(layer);if(osmLayer)map.removeLayer(osmLayer);source={type:'FeatureCollection',features:ways};document.getElementById('compare').disabled=false;document.getElementById('results').textContent='';
+  if(layer)map.removeLayer(layer);if(osmLayer)map.removeLayer(osmLayer);source={type:'FeatureCollection',features:ways};document.getElementById('compare').disabled=false;document.getElementById('results').textContent='';document.getElementById('details').hidden=true;
   layer=L.geoJSON({type:'FeatureCollection',features:ways},{style:{color:'#dc3545',weight:4,opacity:.85},onEachFeature:(feature,l)=>{const name=feature.properties?.nom||feature.properties?.name||'Voie sans nom';l.bindTooltip(String(name));l.bindPopup(document.createTextNode(String(name)));}}).addTo(map);
   map.fitBounds(layer.getBounds(),{padding:[20,20]});
   status.textContent=ways.length+' voie(s) affichée(s).';
@@ -96,18 +96,18 @@ document.getElementById('compare').addEventListener('click',async()=>{
  if(failed.length)throw Error(failed.length+' zone(s) non récupérée(s) sur '+tiles.length+'. Résultat incomplet : aucune classification affichée. '+failed[0]);
  const unique=new Map(collected.filter(w=>w.type==='way'&&w.geometry?.length>1).map(w=>[w.id,w]));
  const osm=[...unique.values()].map(w=>({id:w.id,name:w.tags?.name||'',coords:w.geometry.map(p=>[p.lon,p.lat])}));
- const tally={ok:0,diff:0,absent:0,ambiguous:0};
- layer.eachLayer(l=>{const f=l.feature,coords=f.geometry.coordinates;if(f.geometry.type!=='LineString'){tally.ambiguous++;return}
+ const tally={ok:0,diff:0,absent:0,ambiguous:0};const records=[];
+ layer.eachLayer(l=>{const f=l.feature,coords=f.geometry.coordinates;if(f.geometry.type!=='LineString'){tally.ambiguous++;records.push({bal:f.properties?.nom||'',statut:'Ambigu (géométrie multiple)',osm:'',id:'',score:''});return}
  const matches=osm.map(w=>({...w,score:coverage(coords,w.coords)})).filter(w=>w.score>=.5).sort((a,b)=>b.score-a.score);
  let kind='ambiguous',detail='Rapprochement incertain';
  if(!matches.length){kind='absent';detail='Aucune voie OSM suffisamment proche (à vérifier)'}
  else if(matches.length>1&&matches[1].score>matches[0].score-.15){kind='ambiguous';detail='Plusieurs tronçons OSM proches'}
  else if(norm(matches[0].name)===norm(f.properties?.nom)){kind='ok';detail='Nom identique : '+matches[0].name}
  else{kind='diff';detail='Nom OSM : '+(matches[0].name||'(sans nom)')}
- tally[kind]++;const color={ok:'#16803c',diff:'#e58a00',absent:'#c0392b',ambiguous:'#8057b6'}[kind];l.setStyle({color,weight:5});l.bindPopup(document.createTextNode((f.properties?.nom||'Sans nom')+' — '+detail));
+ const best=matches[0];records.push({bal:f.properties?.nom||'',statut:{ok:'Concordant',diff:'Nom différent ou absent',absent:'Non rapprochée',ambiguous:'Ambigu'}[kind],osm:best?.name||'',id:best?.id||'',score:best?(best.score*100).toFixed(0)+' %':''});tally[kind]++;const color={ok:'#16803c',diff:'#e58a00',absent:'#c0392b',ambiguous:'#8057b6'}[kind];l.setStyle({color,weight:5});l.bindPopup(document.createTextNode((f.properties?.nom||'Sans nom')+' — '+detail));
  });
  document.getElementById('results').textContent='Comparaison indicative : '+tally.ok+' noms concordants (vert), '+tally.diff+' noms différents ou absents (orange), '+tally.absent+' voies non rapprochées (rouge), '+tally.ambiguous+' cas ambigus (violet). '+osm.length+' tronçons OSM examinés. Aucun changement publié.';
- status.textContent='Analyse terminée — résultats à vérifier manuellement.';
+ const tbody=document.getElementById('rows');tbody.replaceChildren();records.sort((a,b)=>a.bal.localeCompare(b.bal,'fr'));for(const record of records){const tr=document.createElement('tr');for(const key of ['bal','statut','osm','id','score']){const td=document.createElement('td');if(key==='id'&&record.id){const link=document.createElement('a');link.href='https://www.openstreetmap.org/way/'+record.id;link.target='_blank';link.rel='noopener noreferrer';link.textContent=String(record.id);td.append(link)}else td.textContent=String(record[key]);tr.append(td)}tbody.append(tr)}document.getElementById('details').hidden=false;document.getElementById('export').onclick=()=>{const cols=['bal','statut','osm','id','score'];const csv=[['Nom BAL','Statut','Nom OSM','ID OSM','Proximité'],...records.map(x=>cols.map(k=>String(x[k]??'')))].map(line=>line.map(v=>'"'+v.replace(/"/g,'""')+'"').join(';')).join('\\r\\n');const blob=new Blob(['\\uFEFF'+csv],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='comparaison-bal-osm.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)};status.textContent='Analyse terminée — résultats à vérifier manuellement.';
  }catch(e){status.textContent='Échec de la comparaison : '+e.message}finally{btn.disabled=false}
 });
 </script></body></html>
