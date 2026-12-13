@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BAL–OSM · Visualisation des voies</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>body{margin:0;font:16px system-ui,sans-serif;color:#17202a}header{padding:14px 20px;background:#183e55;color:white}h1{font-size:1.3rem;margin:0 0 5px}header p{margin:0}main{padding:12px 20px}#map{height:70vh;min-height:360px;border-radius:8px}label{display:inline-block;margin:8px 0}#status{margin-left:12px}footer{padding:10px 20px;font-size:.9rem;color:#555}</style>
+</head><body><header><h1>Comparateur BAL–OpenStreetMap</h1><p>Prototype de visualisation — aucune modification d’OSM</p></header>
+<main><label>Importer les filaires de voies (GeoJSON) : <input id="file" type="file" accept=".geojson,.json,.txt,application/json"></label><span id="status">Choisissez votre fichier GeoJSON.</span><div id="map" aria-label="Carte interactive"></div></main>
+<footer>Fond de carte © contributeurs OpenStreetMap. Les tracés importés s’affichent en rouge ; ce prototype ne réalise pas encore de comparaison automatique.</footer>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
+const map=L.map('map').setView([48.66,-1.375],13);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:19}).addTo(map);
+let layer=null;const status=document.getElementById('status');
+document.getElementById('file').addEventListener('change',async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{
+  const data=JSON.parse(await f.text());
+  if(data.type!=='FeatureCollection'||!Array.isArray(data.features))throw Error('Le fichier doit contenir une FeatureCollection GeoJSON.');
+  const ways=data.features.filter(x=>x&&x.geometry&&['LineString','MultiLineString'].includes(x.geometry.type));
+  if(!ways.length)throw Error('Aucun filaire LineString ou MultiLineString trouvé.');
+  if(layer)map.removeLayer(layer);
+  layer=L.geoJSON({type:'FeatureCollection',features:ways},{style:{color:'#dc3545',weight:4,opacity:.85},onEachFeature:(feature,l)=>{const name=feature.properties?.nom||feature.properties?.name||'Voie sans nom';l.bindTooltip(String(name));l.bindPopup(document.createTextNode(String(name)));}}).addTo(map);
+  map.fitBounds(layer.getBounds(),{padding:[20,20]});
+  status.textContent=ways.length+' voie(s) affichée(s).';
+ }catch(err){status.textContent='Erreur : '+err.message;}
+});
+</script></body></html>
