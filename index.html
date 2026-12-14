@@ -14,7 +14,7 @@
  document.getElementById('oauthRedirect').textContent=redirect;
  let accessToken=null;
  const base='https://www.openstreetmap.org';
- function b64url(bytes){return btoa(String.fromCharCode(...bytes)).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'')}
+ function b64url(bytes){return btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')}
  function randomValue(){return b64url(crypto.getRandomValues(new Uint8Array(32)))}
  async function challenge(verifier){return b64url(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))))}
  function disconnect(){accessToken=null;sessionStorage.removeItem('bal_osm_oauth_pending');status.textContent='Déconnecté. Aucun accès en écriture.'}
