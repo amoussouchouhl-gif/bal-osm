@@ -433,23 +433,35 @@ document.getElementById('compare').addEventListener('click',async()=>{
    const {xml,report,selectionKey,settingsKey}=pendingAssistedBatch;
    if([...assistedSelection].sort().join('|')!==selectionKey||JSON.stringify(submissionSnapshot())!==settingsKey)throw Error('Sélection ou paramètres modifiés depuis le contrôle. Repréparez le lot.');
    const included=report.results.filter(x=>x.status==='inclus');
-   if(report.results.some(x=>x.status==='bloqué')||!included.length)throw Error('Lot incomplet ou bloqué : export refusé.');
+   if(!included.length)throw Error('Aucune correction de nom à exporter.');
+   const valid=[];
    for(let i=0;i<included.length;i++){
     const item=included[i];status.textContent='Dernière vérification OSM '+(i+1)+' / '+included.length;
-    const response=await fetch('https://api.openstreetmap.org/api/0.6/way/'+encodeURIComponent(item.osm_way_id),{headers:{Accept:'application/xml'},cache:'no-store'});
-    if(!response.ok)throw Error('Voie '+item.osm_way_id+' : HTTP '+response.status);
-    const latest=new DOMParser().parseFromString(await response.text(),'application/xml');
-    if(latest.querySelector('parsererror'))throw Error('Réponse OSM invalide');
-    const way=latest.querySelector('way');
-    if(!way||way.getAttribute('id')!==String(item.osm_way_id)||Number(way.getAttribute('version'))!==item.osm_version)throw Error('Version OSM modifiée pour '+item.osm_way_id);
-    const tags={};way.querySelectorAll('tag').forEach(t=>tags[t.getAttribute('k')]=t.getAttribute('v'));
-    if((tags.name||'')!==(item.previous_name||'')||!tags.highway)throw Error('Nom ou classification modifiés pour '+item.osm_way_id);
+    try{
+     const response=await fetch('https://api.openstreetmap.org/api/0.6/way/'+encodeURIComponent(item.osm_way_id),{headers:{Accept:'application/xml'},cache:'no-store'});
+     if(!response.ok)throw Error('HTTP '+response.status);
+     const latest=new DOMParser().parseFromString(await response.text(),'application/xml');
+     if(latest.querySelector('parsererror'))throw Error('Réponse OSM invalide');
+     const way=latest.querySelector('way');
+     if(!way||way.getAttribute('id')!==String(item.osm_way_id)||Number(way.getAttribute('version'))!==item.osm_version)throw Error('Version OSM modifiée');
+     const tags={};way.querySelectorAll('tag').forEach(t=>tags[t.getAttribute('k')]=t.getAttribute('v'));
+     if((tags.name||'')!==(item.previous_name||'')||!tags.highway)throw Error('Nom ou classification modifiés');
+     valid.push(item);
+    }catch(e){item.status='exclu au contrôle final';item.reason=e.message}
    }
+   if(!valid.length)throw Error('Aucune correction valide après le dernier contrôle.');
+   const parsed=new DOMParser().parseFromString(xml,'application/xml');
+   if(parsed.querySelector('parsererror'))throw Error('Fichier XML invalide');
+   const allowed=new Set(valid.map(x=>String(x.osm_way_id)));
+   parsed.querySelectorAll('way').forEach(w=>{if(!allowed.has(w.getAttribute('id')))w.remove()});
+   const needed=new Set([...parsed.querySelectorAll('way nd')].map(n=>n.getAttribute('ref')));
+   parsed.querySelectorAll('node').forEach(n=>{if(!needed.has(n.getAttribute('id')))n.remove()});
+   const filteredXml='<?xml version="1.0" encoding="UTF-8"?>'+String.fromCharCode(10)+new XMLSerializer().serializeToString(parsed.documentElement);
    function download(name,blob){const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
    report.final_recheck_at=new Date().toISOString();
-   download('lot-assiste-noms-bal-osm.osm',new Blob([xml],{type:'application/xml;charset=utf-8'}));
+   download('lot-assiste-noms-bal-osm.osm',new Blob([filteredXml],{type:'application/xml;charset=utf-8'}));
    download('lot-assiste-noms-bal-osm-rapport.json',new Blob([JSON.stringify(report,null,2)],{type:'application/json;charset=utf-8'}));
-   status.textContent='Lot recontrôlé et téléchargé pour JOSM. Aucun envoi à OSM.';
+   status.textContent=valid.length+' correction(s) téléchargée(s), '+(report.results.length-valid.length)+' exclue(s) (déjà conformes ou contrôles non satisfaits). Aucun envoi à OSM.';
    clearAssistedReview();
   }catch(e){status.textContent='Export bloqué : '+e.message+' Relancez la préparation.';clearAssistedReview()}
  };
@@ -493,7 +505,6 @@ document.getElementById('compare').addEventListener('click',async()=>{
     }catch(e){results.push({osm_way_id:item.id,bal_name:item.bal,status:'bloqué',reason:e.message})}
    }
    const included=results.filter(x=>x.status==='inclus').length;
-   if(results.some(x=>x.status==='bloqué'))throw Error('Lot bloqué : '+results.filter(x=>x.status==='bloqué').map(x=>'OSM '+x.osm_way_id+' ('+x.reason+')').join(' ; ')+'. Corrigez la sélection et relancez.');
    if(!included)throw Error('Aucun objet contrôlé à exporter. '+results.filter(x=>x.status==='bloqué').length+' blocage(s).');
    const report={format:'bal-osm-assisted-batch-v2',generated_at:new Date().toISOString(),settings:snap.settings,checks:snap.checks,results,publication:false,upload_ready:false,warning:'Lot préparé pour validation finale dans JOSM ; aucun envoi à OSM. Les versions peuvent évoluer après contrôle.'};
    const xmlText='<?xml version="1.0" encoding="UTF-8"?>'+String.fromCharCode(10)+new XMLSerializer().serializeToString(root);
@@ -508,7 +519,7 @@ document.getElementById('compare').addEventListener('click',async()=>{
    }
    document.getElementById('assistedFinalSummary').textContent=included+' modification(s) de nom vérifiée(s), '+results.filter(x=>x.status==='bloqué').length+' blocage(s), '+results.filter(x=>x.status==='déjà conforme').length+' déjà conforme(s). Commune : '+snap.settings.commune+' ('+snap.settings.insee+'). Commentaire : '+snap.settings.changeset_comment+'.';
    document.getElementById('assistedFinalReview').hidden=false;
-   out.textContent='Contrôle terminé. Examinez le récapitulatif et confirmez avant de télécharger le lot JOSM. Aucun envoi à OSM.';
+   out.textContent='Contrôle terminé : les voies déjà conformes et les voies en erreur sont exclues, sans bloquer les autres. Vérifiez le récapitulatif avant téléchargement. Aucun envoi à OSM.';
   }catch(e){out.textContent='Préparation interrompue : '+e.message}
   finally{button.disabled=false;document.getElementById('assistedConfirm').checked=false}
  }
