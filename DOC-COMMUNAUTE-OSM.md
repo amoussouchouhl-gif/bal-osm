@@ -8,19 +8,24 @@ Outil web libre, côté navigateur, comparant des filaires GeoJSON de Base Adres
 Dépôt et code source : https://github.com/amoussouchouhl-gif/bal-osm
 Application : https://amoussouchouhl-gif.github.io/bal-osm/
 
-## Données et droits — à compléter avant toute contribution
-- Commune pilote : **à confirmer** ; code INSEE : **à confirmer**.
-- URL officielle du fichier BAL exact : **à renseigner**.
-- Producteur / concédant : **à renseigner**.
-- Date de publication et de mise à jour : **à renseigner**.
-- Licence indiquée pour ce fichier : **à vérifier**. Ne pas présumer que toute BAL particulière est automatiquement sous Licence Ouverte.
-- Origine des géométries et éventuelles données tierces : **à vérifier**.
-- Compatibilité avec l'ODbL et attribution : **à documenter** avant publication.
+## Données et droits — provenance réelle du fichier préparé
 
-La Licence Ouverte Etalab 2.0 permet la réutilisation avec mention de la source et de la date de mise à jour, **si elle est bien la licence applicable au fichier concerné**.
+**Précision du producteur du fichier :** le GeoJSON analysé n'est pas une exportation brute d'un filaire BAL officiel. Il s'agit d'un **fichier préparé par l'utilisateur** : le filaire BAL sert de référence pour identifier les voies et les tronçons ; des entités géométriques issues de la **BD TOPO de l'IGN** sont **fusionnées pour reconstituer chaque tronçon**. La géométrie du fichier final est donc issue de cette reconstitution.
+
+Cette méthode doit être décrite comme une **transformation de données sources** et non comme une publication officielle de la commune ou une géométrie BAL native. La validation de la justesse géométrique est revendiquée par le préparateur, mais les rapprochements avec OSM restent à contrôler.
+
+**À documenter avant toute contribution :**
+- Version et lien exact du filaire BAL utilisé comme référence, producteur, date et licence.
+- Version et lien exact de la BD TOPO IGN utilisée, date et licence associée.
+- Nature des entités BD TOPO sélectionnées et règles de fusion, découpage et reconstitution des tronçons.
+- Origine des noms des voies (BAL, autre source, corrections manuelles) et transformations éventuelles.
+- Provenance et date du GeoJSON final, auteur de la préparation, éventuelles sources tierces.
+- Conditions d'attribution, compatibilité avec les conditions de contribution OSM et l'ODbL : **à vérifier pour chacune des sources et pour le fichier dérivé**.
+
+Il ne suffit donc **pas** de vérifier la licence de la BAL seule. La BD TOPO et le traitement de fusion doivent figurer dans le dossier. Le caractère officiel ou la qualité présumée des sources ne dispensent pas de consultation communautaire.
 
 ## Méthode de rapprochement
-1. Charger un GeoJSON BAL de la commune.
+1. Charger un GeoJSON préparé à partir du filaire BAL de référence et d’entités BD TOPO fusionnées par le préparateur.
 2. Récupérer les ways OSM de la zone ; comparer noms normalisés et proximité/couverture géométrique.
 3. Distinguer correspondance sûre, ambiguë, absence de correspondance et conflit.
 4. Ne retenir pour le pilote que des voies OSM existantes avec une correspondance non ambiguë et une proposition de correction de `name`.
