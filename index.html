@@ -55,7 +55,7 @@
    const data=await response.json();
    if(!data.access_token)throw Error('Jeton OAuth absent.');
    accessToken=data.access_token;
-   grantedScopes=typeof data.scope==='string'?data.scope.split(/\\s+/).filter(Boolean):[];
+   grantedScopes=typeof data.scope==='string'?data.scope.split(/\s+/).filter(Boolean):[];
    document.getElementById('oauthWriteRequested').checked=!!pending.requestedScope?.includes('write_api');
    const profile=await fetch('https://api.openstreetmap.org/api/0.6/user/details',{headers:{Authorization:'Bearer '+accessToken,Accept:'application/xml'}});
    if(!profile.ok)throw Error('Profil OSM inaccessible (HTTP '+profile.status+').');
@@ -63,8 +63,18 @@
    const user=xml.querySelector('user');
    if(!user||xml.querySelector('parsererror'))throw Error('Profil OSM invalide.');
    const requestedWrite=!!pending.requestedScope?.includes('write_api');
-   const writeGranted=grantedScopes.includes('write_api');
-   status.textContent='Compte OSM connecté : '+user.getAttribute('display_name')+' (ID '+user.getAttribute('id')+'). '+(requestedWrite?(writeGranted?'Permission write_api accordée. ':'Permission write_api demandée ; portée non confirmée dans la réponse OAuth. '):'Connexion en lecture seule. ')+'Aucune publication OSM possible dans cette version.';
+   let permissionStatus=requestedWrite?'Permission write_api non vérifiée. ':'Connexion en lecture seule. ';
+   if(requestedWrite){
+    try{
+     const check=await fetch('https://api.openstreetmap.org/api/0.6/permissions',{headers:{Authorization:'Bearer '+accessToken,Accept:'application/xml'},cache:'no-store'});
+     if(!check.ok)throw Error('HTTP '+check.status);
+     const permissionsXml=new DOMParser().parseFromString(await check.text(),'application/xml');
+     if(permissionsXml.querySelector('parsererror'))throw Error('Réponse XML invalide');
+     const allowed=[...permissionsXml.querySelectorAll('permission')].map(p=>p.getAttribute('name'));
+     permissionStatus=allowed.includes('allow_write_api')?'Permission write_api confirmée par OSM. ':'Permission write_api non accordée selon OSM. ';
+    }catch(e){permissionStatus='Vérification des permissions OSM indisponible ('+e.message+'). '}
+   }
+   status.textContent='Compte OSM connecté : '+user.getAttribute('display_name')+' (ID '+user.getAttribute('id')+'). '+permissionStatus+'Aucune publication OSM possible dans cette version.';
   }catch(e){accessToken=null;grantedScopes=[];status.textContent='Connexion non établie : '+e.message}
  }
  callback();
