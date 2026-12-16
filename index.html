@@ -467,33 +467,51 @@ document.getElementById('compare').addEventListener('click',async()=>{
    ?'Simulation : échec — '+errors.join(' ; ')+'. Aucun envoi OSM.'
    :'Simulation locale réussie : '+ways.length+' voie(s) à modifier, '+nodes.length+' nœud(s) de référence conservés, '+excluded.length+' tronçon(s) exclu(s). Étapes futures : nouveau contrôle serveur avant ouverture d’un changeset, envoi et fermeture. Le précontrôle en direct est disponible séparément. Aucune requête d’écriture effectuée.';
  };
- document.getElementById('assistedOsmChange').onclick=()=>{
-  const output=document.getElementById('assistedOsmChangeStatus');
+ document.getElementById('assistedOsmChange').onclick=async()=>{
+  const output=document.getElementById('assistedOsmChangeStatus'),button=document.getElementById('assistedOsmChange');
   if(!pendingAssistedBatch){output.textContent='Préparez un lot avant de générer le diff.';return}
+  if(!document.getElementById('assistedFinalConfirm').checked){output.textContent='Confirmez d’abord la revue finale du lot.';return}
   const batch=pendingAssistedBatch;
   if([...assistedSelection].sort().join('|')!==batch.selectionKey||JSON.stringify(submissionSnapshot())!==batch.settingsKey){output.textContent='Sélection ou paramètres modifiés : préparez un nouveau lot.';return}
-  const xml=new DOMParser().parseFromString(batch.xml,'application/xml');
-  if(xml.querySelector('parsererror')){output.textContent='XML source invalide.';return}
-  const eligible=new Map(batch.report.results.filter(x=>x.status==='inclus').map(x=>[String(x.osm_way_id),x]));
-  const ways=[...xml.querySelectorAll('way')];
-  if(!ways.length||ways.length!==eligible.size){output.textContent='Lot incohérent : vérifiez la sélection.';return}
+  const included=batch.report.results.filter(x=>x.status==='inclus');
+  if(!included.length){output.textContent='Aucune correction éligible.';return}
+  button.disabled=true;
   const doc=document.implementation.createDocument(null,'osmChange',null),root=doc.documentElement;
   root.setAttribute('version','0.6');root.setAttribute('generator','BAL-OSM-dry-run');
   const modify=doc.createElement('modify');root.appendChild(modify);
-  const errors=[];
-  for(const way of ways){
-   const id=way.getAttribute('id'),entry=eligible.get(id);
-   if(!entry||Number(way.getAttribute('version'))!==entry.osm_version){errors.push('Version ou identifiant incohérent : '+id);continue}
-   const names=[...way.querySelectorAll('tag')].filter(t=>t.getAttribute('k')==='name');
-   if(names.length!==1||names[0].getAttribute('v')!==entry.proposed_name){errors.push('Nom incohérent : '+id);continue}
-   const copy=doc.importNode(way,true);copy.removeAttribute('action');copy.setAttribute('changeset','0');
-   modify.appendChild(copy);
-  }
-  if(errors.length){output.textContent='Diff refusé : '+errors.join(' ; ');return}
-  const content='<?xml version="1.0" encoding="UTF-8"?>\\n'+new XMLSerializer().serializeToString(root);
-  const blob=new Blob([content],{type:'application/xml;charset=utf-8'}),url=URL.createObjectURL(blob),link=document.createElement('a');
-  link.href=url;link.download='simulation-bal-osm.osc';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
-  output.textContent=ways.length+' modification(s) de nom préparée(s) au format osmChange (.osc). Aucun envoi : changeset=0 est une valeur fictive, ce fichier est une simulation et ne doit pas être téléversé directement. Versions à revérifier avant publication.';
+  const accepted=[],excluded=[];
+  try{
+   for(let i=0;i<included.length;i++){
+    const item=included[i];output.textContent='Contrôle final OSM '+(i+1)+' / '+included.length;
+    try{
+     const response=await fetch('https://api.openstreetmap.org/api/0.6/way/'+encodeURIComponent(item.osm_way_id),{headers:{Accept:'application/xml'},cache:'no-store'});
+     if(!response.ok)throw Error('HTTP '+response.status);
+     const xml=new DOMParser().parseFromString(await response.text(),'application/xml');
+     if(xml.querySelector('parsererror'))throw Error('Réponse OSM invalide');
+     const way=xml.querySelector('way');
+     if(!way||way.getAttribute('id')!==String(item.osm_way_id))throw Error('Voie absente ou différente');
+     const tags={};way.querySelectorAll('tag').forEach(t=>tags[t.getAttribute('k')]=t.getAttribute('v'));
+     if(Number(way.getAttribute('version'))!==item.osm_version)throw Error('Version OSM modifiée');
+     if(!tags.highway)throw Error('Classification highway absente');
+     if((tags.name||'')===(item.proposed_name||''))throw Error('Nom déjà conforme');
+     if((tags.name||'')!==(item.previous_name||''))throw Error('Nom modifié depuis la préparation');
+     if([...way.querySelectorAll('nd')].length<2)throw Error('Références de nœuds insuffisantes');
+     const copy=doc.importNode(way,true);copy.removeAttribute('action');copy.setAttribute('changeset','0');
+     let nameTag=[...copy.querySelectorAll('tag')].find(t=>t.getAttribute('k')==='name');
+     if(!nameTag){nameTag=doc.createElement('tag');nameTag.setAttribute('k','name');copy.appendChild(nameTag)}
+     nameTag.setAttribute('v',item.proposed_name);
+     modify.appendChild(copy);accepted.push({osm_way_id:item.osm_way_id,version:item.osm_version,old_name:item.previous_name,new_name:item.proposed_name});
+    }catch(e){excluded.push({osm_way_id:item.osm_way_id,reason:e.message})}
+   }
+   if(!accepted.length){output.textContent='Aucune voie éligible après contrôle final. '+excluded.length+' exclusion(s). Aucun fichier généré.';return}
+   const content='<?xml version="1.0" encoding="UTF-8"?>\\n'+new XMLSerializer().serializeToString(root);
+   const report={format:'bal-osm-osmchange-dry-run-v2',checked_at:new Date().toISOString(),publication:false,accepted,excluded,warning:'Simulation non publiable : changeset=0 fictif. Recontrôle et procédures OSM nécessaires avant toute publication.'};
+   function download(name,textContent,type){const url=URL.createObjectURL(new Blob([textContent],{type})),link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
+   download('simulation-bal-osm.osc',content,'application/xml;charset=utf-8');
+   download('simulation-bal-osm-rapport.json',JSON.stringify(report,null,2),'application/json;charset=utf-8');
+   output.textContent=accepted.length+' voie(s) validée(s) et '+excluded.length+' exclue(s) individuellement au contrôle final. Diff .osc et rapport JSON téléchargés. Aucun envoi à OSM.';
+  }catch(e){output.textContent='Erreur de génération : '+e.message+' Aucun envoi à OSM.'}
+  finally{button.disabled=false}
  };
  document.getElementById('assistedChangesetPreview').onclick=()=>{
   const output=document.getElementById('assistedChangesetResult');
