@@ -16,7 +16,7 @@ Cette méthode doit être décrite comme une **transformation de données source
 
 **À documenter avant toute contribution :**
 - Version et lien exact du filaire BAL utilisé comme référence, producteur, date et licence.
-- Version et lien exact de la BD TOPO IGN utilisée, date et licence associée.
+- **Origine confirmée : flux WFS officiel de la BD TOPO de l’IGN.** URL du service, couche WFS, date d’extraction et édition : **à renseigner**. La fiche officielle BD TOPO indique la Licence Ouverte Etalab 2.0 ; vérifier les métadonnées de la couche utilisée. Source : https://www.data.gouv.fr/datasets/bd-topo-r
 - Nature des entités BD TOPO sélectionnées et règles de fusion, découpage et reconstitution des tronçons.
 - Origine des noms des voies (BAL, autre source, corrections manuelles) et transformations éventuelles.
 - Provenance et date du GeoJSON final, auteur de la préparation, éventuelles sources tierces.
