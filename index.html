@@ -18,7 +18,7 @@
  function b64url(bytes){return btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')}
  function randomValue(){return b64url(crypto.getRandomValues(new Uint8Array(32)))}
  async function challenge(verifier){return b64url(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))))}
- function unlockAnalysis(){document.getElementById('analysisWorkspace').hidden=false;document.getElementById('workflowNotice').textContent='Connexion OSM établie : vous pouvez maintenant importer votre GeoJSON et lancer la comparaison.'}
+ function unlockAnalysis(){document.getElementById('analysisWorkspace').hidden=false;document.getElementById('workflowNotice').textContent='Connexion OSM établie : vous pouvez maintenant importer votre GeoJSON et lancer la comparaison.';window.dispatchEvent(new Event('bal-osm-map-visible'))}
  function disconnect(){accessToken=null;grantedScopes=[];sessionStorage.removeItem('bal_osm_oauth_pending');status.textContent='Déconnecté. Reconnectez-vous avant de démarrer une nouvelle analyse.';document.getElementById('analysisWorkspace').hidden=true}
  document.getElementById('oauthDisconnect').onclick=disconnect;
  document.getElementById('oauthConnect').onclick=async()=>{
@@ -84,6 +84,7 @@
 </script><script>
 const map=L.map('map').setView([48.66,-1.375],13);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:19}).addTo(map);
+window.addEventListener('bal-osm-map-visible',()=>{requestAnimationFrame(()=>{map.invalidateSize({pan:false});setTimeout(()=>map.invalidateSize({pan:false}),250)})});
 let layer=null,source=null,osmLayer=null,comparisonOverlay=null;const status=document.getElementById('status');
 document.getElementById('file').addEventListener('change',async e=>{
  const f=e.target.files[0];if(!f)return;
